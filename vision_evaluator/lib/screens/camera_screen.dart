@@ -1,96 +1,203 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'results_screen.dart';
+import 'package:image_picker/image_picker.dart';
 
 class CameraScreen extends StatefulWidget {
-  final Map<String, bool> selectedModels;
+  final Function(File?, Uint8List?) onPictureTaken;
 
-  const CameraScreen({super.key, required this.selectedModels});
+  const CameraScreen({super.key, required this.onPictureTaken});
 
   @override
   State<CameraScreen> createState() => _CameraScreenState();
 }
 
 class _CameraScreenState extends State<CameraScreen> {
-  CameraController? _controller;
-  List<CameraDescription>? _cameras;
-  bool _isReady = false;
-  bool _isRecording = false;
+  CameraController? controller;
+  List<CameraDescription>? cameras;
+  bool isCameraReady = false;
+  bool isCapturing = false;
 
   @override
   void initState() {
     super.initState();
-    _initializeCamera();
+    _init();
   }
 
-  Future<void> _initializeCamera() async {
-    try {
-      _cameras = await availableCameras();
-      if (_cameras!.isNotEmpty) {
-        _controller = CameraController(
-          _cameras!.first,
-          ResolutionPreset.medium,
-          enableAudio: true,
-        );
-        await _controller!.initialize();
-        setState(() {
-          _isReady = true;
-        });
-      }
-    } catch (e) {
-      debugPrint("Error al inicializar cámara: $e");
+  Future<void> _init() async {
+    if (kIsWeb) {
+      _takePhotoWeb();
+      return;
     }
+
+    cameras = await availableCameras();
+    controller = CameraController(
+      cameras!.first,
+      ResolutionPreset.high,
+      enableAudio: false,
+    );
+
+    await controller!.initialize();
+
+    if (!mounted) return;
+    setState(() => isCameraReady = true);
   }
 
-  Future<void> _startOrStopRecording() async {
-    if (_controller == null || !_controller!.value.isInitialized) return;
+  Future<void> _takePhotoWeb() async {
+    final picker = ImagePicker();
+    final XFile? file = await picker.pickImage(source: ImageSource.camera);
 
-    if (_isRecording) {
-      final file = await _controller!.stopVideoRecording();
-      setState(() => _isRecording = false);
+    if (file == null) {
+      if (mounted) Navigator.pop(context);
+      return;
+    }
 
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ResultsScreen(
-            selectedModels: widget.selectedModels,
-            videoPath: file.path,
-          ),
-        ),
-      );
-    } else {
-      await _controller!.startVideoRecording();
-      setState(() => _isRecording = true);
+    final bytes = await file.readAsBytes();
+    widget.onPictureTaken(null, bytes);
+
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> takePicture() async {
+    if (controller == null || !controller!.value.isInitialized || isCapturing) {
+      return;
+    }
+
+    setState(() => isCapturing = true);
+
+    try {
+      final XFile file = await controller!.takePicture();
+      widget.onPictureTaken(File(file.path), null);
+
+      if (mounted) {
+        Navigator.pop(context);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => isCapturing = false);
+      }
     }
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_isReady) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+    if (kIsWeb) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    if (!isCameraReady) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text("Cámara de prueba")),
+      backgroundColor: Colors.black,
       body: Stack(
         children: [
-          Positioned.fill(child: CameraPreview(_controller!)),
-          Align(
-            alignment: Alignment.bottomCenter,
+          Positioned.fill(child: CameraPreview(controller!)),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.35),
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: 0.45),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: FloatingActionButton(
-                backgroundColor: _isRecording ? Colors.red : Colors.blue,
-                onPressed: _startOrStopRecording,
-                child: Icon(_isRecording ? Icons.stop : Icons.videocam),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      IconButton.filledTonal(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'Captura una imagen',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      const SizedBox(width: 48),
+                    ],
+                  ),
+                  const Spacer(),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: const Text(
+                      'Ubica bien el objeto o escena dentro del encuadre para obtener una comparación más clara.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, height: 1.4),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  GestureDetector(
+                    onTap: takePicture,
+                    child: Container(
+                      width: 86,
+                      height: 86,
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.2),
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isCapturing ? Colors.white54 : Colors.white,
+                        ),
+                        child: isCapturing
+                            ? const Padding(
+                                padding: EdgeInsets.all(20),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 3,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.camera_alt_rounded,
+                                color: Colors.black87,
+                                size: 34,
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
